@@ -9,6 +9,7 @@ import java.util.OptionalDouble;
 public final class Geo {
 
     private static final double EARTH_RADIUS_METERS = 6371000.0;
+    private static final double DEGENERATE_CHORD_METERS = 0.01;
 
     private Geo() {
     }
@@ -89,15 +90,30 @@ public final class Geo {
         return merged;
     }
 
+    // Distance to the start->end SEGMENT, not to its infinite great circle: a
+    // point that projects before `start` or past `end` (an out-and-back
+    // turnaround) is measured to the nearer endpoint, and a degenerate chord
+    // (a loop closing on its start) is measured to `start`.
     private static double crossTrackDistanceMeters(GeoPoint point, GeoPoint start, GeoPoint end) {
-        double angularDistanceStartToPoint = distanceMeters(start, point) / EARTH_RADIUS_METERS;
-        double bearingStartToPoint = Math.toRadians(bearingDegrees(start, point));
-        double bearingStartToEnd = Math.toRadians(bearingDegrees(start, end));
+        double distanceStartToPoint = distanceMeters(start, point);
+        double chordMeters = distanceMeters(start, end);
+        if (chordMeters < DEGENERATE_CHORD_METERS) {
+            return distanceStartToPoint;
+        }
 
-        double crossTrack = Math.asin(
-            Math.sin(angularDistanceStartToPoint) * Math.sin(bearingStartToPoint - bearingStartToEnd)
-        ) * EARTH_RADIUS_METERS;
+        double angularDistanceStartToPoint = distanceStartToPoint / EARTH_RADIUS_METERS;
+        double bearingDelta = Math.toRadians(bearingDegrees(start, point)) - Math.toRadians(bearingDegrees(start, end));
+        if (Math.cos(bearingDelta) < 0) {
+            return distanceStartToPoint;
+        }
 
-        return Math.abs(crossTrack);
+        double angularCrossTrack = Math.asin(Math.sin(angularDistanceStartToPoint) * Math.sin(bearingDelta));
+        double cosRatio = Math.cos(angularDistanceStartToPoint) / Math.cos(angularCrossTrack);
+        double alongTrackMeters = Math.acos(Math.max(-1.0, Math.min(1.0, cosRatio))) * EARTH_RADIUS_METERS;
+        if (alongTrackMeters > chordMeters) {
+            return distanceMeters(end, point);
+        }
+
+        return Math.abs(angularCrossTrack) * EARTH_RADIUS_METERS;
     }
 }
