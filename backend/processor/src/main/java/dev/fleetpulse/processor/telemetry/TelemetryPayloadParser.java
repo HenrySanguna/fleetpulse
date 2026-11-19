@@ -59,14 +59,21 @@ public class TelemetryPayloadParser {
         }
     }
 
+    // Every numeric check rejects non-finite values first: Jackson turns the
+    // strings "NaN" and "Infinity" into doubles, and NaN fails every range
+    // comparison, so a plain `value < min` check lets it through.
     private TelemetryMessage validate(UUID vehicleId, TelemetryPayload raw) {
+        if (raw == null) {
+            throw new MalformedTelemetryPayloadException("Payload must be a JSON object, not null");
+        }
         Instant recordedAt = parseRecordedAt(raw.recordedAt());
         double lat = requireInRange(raw.lat(), MIN_LATITUDE, MAX_LATITUDE, "lat");
         double lon = requireInRange(raw.lon(), MIN_LONGITUDE, MAX_LONGITUDE, "lon");
-        if (raw.speedKmh() != null && raw.speedKmh() < 0) {
-            throw new MalformedTelemetryPayloadException("speedKmh must not be negative: " + raw.speedKmh());
+        if (raw.speedKmh() != null && (!Double.isFinite(raw.speedKmh()) || raw.speedKmh() < 0)) {
+            throw new MalformedTelemetryPayloadException("speedKmh must be a finite, non-negative number: " + raw.speedKmh());
         }
-        if (raw.heading() != null && (raw.heading() < MIN_HEADING || raw.heading() >= MAX_HEADING)) {
+        if (raw.heading() != null
+                && (!Double.isFinite(raw.heading()) || raw.heading() < MIN_HEADING || raw.heading() >= MAX_HEADING)) {
             throw new MalformedTelemetryPayloadException("heading must be within [0, 360): " + raw.heading());
         }
         return new TelemetryMessage(vehicleId, recordedAt, lat, lon, raw.speedKmh(), raw.heading(), raw.ignition());
@@ -87,7 +94,7 @@ public class TelemetryPayloadParser {
         if (value == null) {
             throw new MalformedTelemetryPayloadException(fieldName + " is required");
         }
-        if (value < min || value > max) {
+        if (!Double.isFinite(value) || value < min || value > max) {
             throw new MalformedTelemetryPayloadException(fieldName + " must be within [" + min + ", " + max + "]: " + value);
         }
         return value;
