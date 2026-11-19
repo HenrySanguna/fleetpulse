@@ -10,6 +10,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -24,6 +27,10 @@ import java.util.concurrent.TimeUnit;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private enum Category { LOGIN, MQTT_CREDENTIALS, API }
+
+    private static final RequestMatcher LOGIN = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/login");
+    private static final RequestMatcher MQTT_CREDENTIALS = PathPatternRequestMatcher.withDefaults().matcher("/api/mqtt/credentials");
+    private static final RequestMatcher API = PathPatternRequestMatcher.withDefaults().matcher("/api/**");
 
     private final FleetpulseRateLimitProperties properties;
     private final Cache<String, Bucket> buckets;
@@ -59,15 +66,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
         response.setStatus(429);
     }
 
+    // Same matcher type as the security chain: comparing the raw request URI
+    // let percent-encoded paths such as "/%6Cogin" reach the login filter
+    // without consuming a token.
     private Category categoryOf(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        if ("/login".equals(path) && "POST".equals(request.getMethod())) {
+        if (LOGIN.matches(request)) {
             return Category.LOGIN;
         }
-        if ("/api/mqtt/credentials".equals(path)) {
+        if (MQTT_CREDENTIALS.matches(request)) {
             return Category.MQTT_CREDENTIALS;
         }
-        if (path.startsWith("/api/")) {
+        if (API.matches(request)) {
             return Category.API;
         }
         return null;
