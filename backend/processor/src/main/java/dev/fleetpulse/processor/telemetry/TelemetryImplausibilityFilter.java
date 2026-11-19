@@ -29,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class TelemetryImplausibilityFilter {
 
+    private static final double SAME_INSTANT_GAP_SECONDS = 1.0;
+
     private final double maxSpeedKmh;
     private final Counter implausibleMessageCounter;
     private final Map<UUID, GeoPoint> lastAcceptedPositions = new ConcurrentHashMap<>();
@@ -44,13 +46,24 @@ public class TelemetryImplausibilityFilter {
         GeoPoint next = toGeoPoint(message);
         GeoPoint previous = lastAcceptedPositions.get(message.vehicleId());
 
-        if (previous != null && Geo.isImplausible(previous, next, maxSpeedKmh)) {
+        if (previous != null && isImplausible(previous, next)) {
             implausibleMessageCounter.increment();
             return false;
         }
 
         lastAcceptedPositions.merge(message.vehicleId(), next, TelemetryImplausibilityFilter::mostRecent);
         return true;
+    }
+
+    // Geo.isImplausible has no speed to judge when both fixes share the same
+    // instant, so a same-timestamp teleport would pass. That case is judged
+    // as if one second had elapsed, which still tolerates GPS jitter on a
+    // resend. Strictly older fixes stay unjudged (out-of-order tolerance).
+    private boolean isImplausible(GeoPoint previous, GeoPoint next) {
+        if (next.at().equals(previous.at())) {
+            return Geo.distanceMeters(previous, next) / SAME_INSTANT_GAP_SECONDS * 3.6 > maxSpeedKmh;
+        }
+        return Geo.isImplausible(previous, next, maxSpeedKmh);
     }
 
     private static GeoPoint mostRecent(GeoPoint existing, GeoPoint candidate) {
