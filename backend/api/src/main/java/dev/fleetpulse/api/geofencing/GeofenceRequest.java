@@ -23,7 +23,7 @@ public record GeofenceRequest(
     @NotNull GeofenceRuleType rule,
     @Positive Integer dwellSecs,
     @NotNull GeofenceShapeType shape,
-    @Size(min = 3, max = 500) List<@Valid GeoPointRequest> vertices,
+    @Size(min = 3, max = 500) List<@NotNull @Valid GeoPointRequest> vertices,
     @Valid GeoPointRequest center,
     @Positive Double radiusMeters
 ) {
