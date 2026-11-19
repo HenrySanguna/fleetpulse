@@ -31,12 +31,14 @@ import java.util.concurrent.TimeUnit;
 public class TelemetryPositionBuffer implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(TelemetryPositionBuffer.class);
+    private static final int MAX_WRITE_ATTEMPTS = 3;
 
     private final int maxSize;
     private final Duration flushInterval;
     private final TelemetryPositionWriter writer;
     private final List<TelemetryMessage> pending = new ArrayList<>();
     private final Object lock = new Object();
+    private FailedBatch failed;
 
     private ScheduledExecutorService scheduler;
     private volatile boolean running = false;
@@ -73,7 +75,7 @@ public class TelemetryPositionBuffer implements SmartLifecycle {
             return thread;
         });
         long intervalMillis = flushInterval.toMillis();
-        scheduler.scheduleAtFixedRate(this::flushIfNonEmpty, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
+        scheduler.scheduleAtFixedRate(this::tick, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
         running = true;
     }
 
@@ -82,8 +84,13 @@ public class TelemetryPositionBuffer implements SmartLifecycle {
         if (scheduler != null) {
             scheduler.shutdown();
         }
-        flushIfNonEmpty();
+        tick();
         running = false;
+    }
+
+    private void tick() {
+        retryFailedBatch();
+        flushIfNonEmpty();
     }
 
     @Override
@@ -108,8 +115,60 @@ public class TelemetryPositionBuffer implements SmartLifecycle {
         return drained;
     }
 
+    // A failed write must never escape: an exception thrown from the
+    // scheduled task cancels every later run, and one thrown from add() is
+    // miscounted by the listener as a malformed message. The failed batch is
+    // parked in a single retry slot, apart from new positions, so a batch
+    // that fails deterministically cannot stall later ingestion; it is
+    // retried after the next successful write or on the next tick, and
+    // dropped after MAX_WRITE_ATTEMPTS. Re-writing rows that partially landed
+    // is safe because deduplication relies on the unique DB constraint.
     private void flush(List<TelemetryMessage> batch) {
         log.debug("Flushing {} buffered telemetry positions", batch.size());
-        writer.writeBatch(batch);
+        if (tryWrite(batch)) {
+            retryFailedBatch();
+        } else {
+            park(new FailedBatch(batch, 1));
+        }
+    }
+
+    private void retryFailedBatch() {
+        FailedBatch retry;
+        synchronized (lock) {
+            retry = failed;
+            failed = null;
+        }
+        if (retry == null || tryWrite(retry.messages())) {
+            return;
+        }
+        int attempts = retry.attempts() + 1;
+        if (attempts >= MAX_WRITE_ATTEMPTS) {
+            log.error("Dropping {} telemetry positions after {} failed writes", retry.messages().size(), attempts);
+            return;
+        }
+        park(new FailedBatch(retry.messages(), attempts));
+    }
+
+    private void park(FailedBatch batch) {
+        synchronized (lock) {
+            if (failed == null) {
+                failed = batch;
+                return;
+            }
+        }
+        log.error("Dropping {} telemetry positions: another failed batch is already waiting for retry", batch.messages().size());
+    }
+
+    private boolean tryWrite(List<TelemetryMessage> batch) {
+        try {
+            writer.writeBatch(batch);
+            return true;
+        } catch (RuntimeException ex) {
+            log.error("Failed to write {} telemetry positions", batch.size(), ex);
+            return false;
+        }
+    }
+
+    private record FailedBatch(List<TelemetryMessage> messages, int attempts) {
     }
 }
