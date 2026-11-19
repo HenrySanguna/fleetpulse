@@ -137,10 +137,14 @@ function toVehicleState(vehicleId: string, vehicle: VehicleStateResponse): Vehic
 // differing fractional-second precision at the same whole second), so this
 // avoids a subtle false-positive/false-negative in the monotonicity guard.
 function isStale(candidateRecordedAt: string, knownRecordedAt: string | undefined): boolean {
+  const candidate = Date.parse(candidateRecordedAt);
+  if (Number.isNaN(candidate)) {
+    return true;
+  }
   if (!knownRecordedAt) {
     return false;
   }
-  return Date.parse(candidateRecordedAt) <= Date.parse(knownRecordedAt);
+  return candidate <= Date.parse(knownRecordedAt);
 }
 
 function mergeUpdate(existing: VehicleState | undefined, update: VehicleUpdate): VehicleState {

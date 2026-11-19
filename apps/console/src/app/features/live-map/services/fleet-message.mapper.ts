@@ -71,6 +71,11 @@ function mapTelemetry(vehicleId: string, payload: unknown): VehicleTelemetryUpda
   if (typeof recordedAt !== 'string' || typeof lat !== 'number' || typeof lon !== 'number') {
     return undefined;
   }
+  // The browser subscribes to the device topic directly, so the backend
+  // parser's range and instant checks never apply here: mirror them.
+  if (!isWithin(lat, -90, 90) || !isWithin(lon, -180, 180) || Number.isNaN(Date.parse(recordedAt))) {
+    return undefined;
+  }
   return {
     kind: 'telemetry',
     vehicleId,
@@ -98,6 +103,10 @@ function mapEta(vehicleId: string, payload: unknown): VehicleEtaUpdate | undefin
     return undefined;
   }
   return { kind: 'eta', vehicleId, etaSeconds, etaMarginSeconds, calculatedAt };
+}
+
+function isWithin(value: number, min: number, max: number): boolean {
+  return Number.isFinite(value) && value >= min && value <= max;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
